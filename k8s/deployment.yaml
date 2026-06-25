@@ -1,0 +1,104 @@
+# peebleBattery — receives BatteryCallback POSTs from the Pebble watchapp and
+# emails a reminder at the low (<=20%) / charged (>=80%) thresholds via SMTP.
+#
+# The mail identity + password live in the `peeble-battery-smtp` Secret, NOT in
+# this file (SMTP_USER, SMTP_PASSWORD, MAIL_FROM, MAIL_TO). See
+# k8s/secret.example.yaml for how to create it.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: peeble-battery
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: peeble-battery
+  namespace: peeble-battery
+  labels:
+    app: peeble-battery
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: peeble-battery
+  template:
+    metadata:
+      labels:
+        app: peeble-battery
+    spec:
+      containers:
+        - name: peeble-battery
+          image: 192.168.50.20:5000/peeblebattery:0.2.0
+          ports:
+            - containerPort: 8080
+          env:
+            - name: HIGH_INTERVAL # remind while charging & >=80%
+              value: "10m"
+            - name: LOW_INTERVAL # remind while not charging & <=20%
+              value: "1h"
+            - name: SMTP_HOST
+              value: "smtp.gmail.com"
+            - name: SMTP_PORT
+              value: "587"
+            - name: SMTP_USER
+              valueFrom:
+                secretKeyRef:
+                  name: peeble-battery-smtp
+                  key: SMTP_USER
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: peeble-battery-smtp
+                  key: SMTP_PASSWORD
+            - name: MAIL_FROM
+              valueFrom:
+                secretKeyRef:
+                  name: peeble-battery-smtp
+                  key: MAIL_FROM
+            - name: MAIL_TO
+              valueFrom:
+                secretKeyRef:
+                  name: peeble-battery-smtp
+                  key: MAIL_TO
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: peeble-battery
+  namespace: peeble-battery
+  labels:
+    app: peeble-battery
+spec:
+  type: LoadBalancer
+  loadBalancerIP: 192.168.50.53
+  selector:
+    app: peeble-battery
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP
